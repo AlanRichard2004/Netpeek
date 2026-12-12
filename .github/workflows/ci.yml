@@ -1,0 +1,108 @@
+name: NetPeek CLI CI & Security Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-audit:
+    name: Python ${{ matrix.python-version }} (Tests + AST Audit)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install system network tools for live localhost tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ncat
+
+      - name: Byte-compile source, tests, and portable launcher
+        run: python3 -m py_compile src/netpeek/*.py tests/*.py bin/netpeek
+
+      - name: Run full unit & security test suite (59 tests)
+        env:
+          PYTHONPATH: src
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run static AST security audit (100% stdlib, zero external noise, shell=False)
+        run: |
+          python3 - <<'PYEOF'
+          import ast
+          import sys
+          from pathlib import Path
+
+          BANNED_BUILTINS = {"eval", "exec", "compile", "__import__"}
+          BANNED_QUALIFIED = {
+              "os.system",
+              "os.popen",
+              "pickle.loads",
+              "pickle.load",
+              "marshal.loads",
+              "subprocess.getoutput",
+          }
+          NETWORK_MODS = {"socket", "urllib", "http", "ftplib", "smtplib", "requests", "httpx"}
+          issues = []
+
+          def full_call_name(func):
+              if isinstance(func, ast.Name):
+                  return func.id
+              if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                  return f"{func.value.id}.{func.attr}"
+              return func.attr if isinstance(func, ast.Attribute) else ""
+
+          for py_file in sorted(Path("src/netpeek").glob("*.py")):
+              src = py_file.read_text(encoding="utf-8")
+              tree = ast.parse(src, filename=str(py_file))
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      for alias in node.names:
+                          root_mod = alias.name.split(".")[0]
+                          if root_mod not in sys.stdlib_module_names and root_mod != "netpeek":
+                              issues.append(f"{py_file}:{node.lineno}: non-stdlib import {alias.name}")
+                          if root_mod in NETWORK_MODS:
+                              issues.append(f"{py_file}:{node.lineno}: banned network import {alias.name}")
+                  elif isinstance(node, ast.ImportFrom) and node.module:
+                      root_mod = node.module.split(".")[0]
+                      if root_mod not in sys.stdlib_module_names and root_mod != "netpeek":
+                          issues.append(f"{py_file}:{node.lineno}: non-stdlib import {node.module}")
+                      if root_mod in NETWORK_MODS:
+                          issues.append(f"{py_file}:{node.lineno}: banned network import {node.module}")
+                  elif isinstance(node, ast.Call):
+                      call_name = full_call_name(node.func)
+                      if call_name in BANNED_BUILTINS or call_name in BANNED_QUALIFIED:
+                          issues.append(f"{py_file}:{node.lineno}: banned call {call_name}")
+                      if call_name in ("subprocess.run", "subprocess.Popen"):
+                          shell_kw = [kw for kw in node.keywords if kw.arg == "shell"]
+                          if not shell_kw or not (
+                              isinstance(shell_kw[0].value, ast.Constant)
+                              and shell_kw[0].value.value is False
+                          ):
+                              issues.append(f"{py_file}:{node.lineno}: missing explicit shell=False")
+              if "http://" in src or "https://" in src:
+                  issues.append(f"{py_file}: hardcoded URL detected")
+
+          if issues:
+              print("STATIC AUDIT FAILED:")
+              for item in issues:
+                  print(" -", item)
+              sys.exit(1)
+
+          print("STATIC AUDIT PASSED: 100% stdlib, zero external noise, shell=False enforced.")
+          PYEOF
