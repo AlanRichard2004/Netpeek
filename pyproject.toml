@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netpeek-cli"
+version = "1.0.0"
+description = "Zero-dependency local CLI orchestrator for tcpdump, tshark, nmap, and ncat."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+netpeek = "netpeek.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
