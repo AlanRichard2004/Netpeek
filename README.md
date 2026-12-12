@@ -1,5 +1,8 @@
 # NetPeek CLI (`v1.0.0`)
 
+[![CI & Security Audit](https://github.com/AlanRichard2004/Netpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/AlanRichard2004/Netpeek/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A zero-dependency, local-first network analysis CLI that orchestrates `tcpdump`, `tshark`, `nmap`, and `ncat` inside an isolated session—translating plain English phrases into validated, transparent commands with a live Wireshark-style terminal view and automatic IP-to-scan correlation.
 
 > **Release Status (`v1.0.0`):** Core architecture, security boundaries, and 59 automated tests are stable for daily lab, study, and triage workflows. This is an early v1.0 release with a deterministic rule-based parser (not an LLM) and known scope limits documented under [Known Limitations & Roadmap](#known-limitations--roadmap).
